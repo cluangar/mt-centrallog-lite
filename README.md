@@ -65,7 +65,10 @@ https://www.youtube.com/watch?v=5XYOWSiuobE
 
 ## Screenshots
 
-![Dashboard](screenshot/Dashboard.png)
+![Dashboard — the left menu in its measured order, every row badged with the Alt key that opens it](screenshot/Dashboard.png)
+![Left menu — the Admin group expanded: its label opens the landing page, ▸ expands the list, and each page carries its Alt+Shift key](screenshot/Sidebar_Shortcuts.png)
+![Admin landing page — every administration page in one place, in the order the keys open them](screenshot/Admin_Home.png)
+![Hardware risk — its own page under Admin: one card per device, findings grouped by subsystem, level filters, search, paging and the PDF export](screenshot/HardwareRisk.png)
 ![Network Map](screenshot/NetworkMap.png)
 ![Network Map — device card, live load and link legend](screenshot/NetworkMap2.png)
 ![Network Map — timeline, link-count history with A/B compare](screenshot/NetworkMap_Timeline.png)
