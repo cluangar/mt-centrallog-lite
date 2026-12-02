@@ -59,8 +59,9 @@ fi
 
 # ── Measure the LAN and re-point any key that disagrees, BEFORE recreating ─
 # The move case: the box is on a network .env no longer describes. --apply repairs
-# BACKEND_FETCH_URL / TLS_SAN / the MNDP block, copies .env to /tmp first, leaves a value
-# that already matches byte-identical, and writes nothing when no LAN can be detected.
+# BACKEND_FETCH_URL / TLS_SAN / the MNDP block, copies .env to a mode-600 backup beside
+# the run dir first (never to /tmp — that copy holds every secret the .env does), leaves a
+# value that already matches byte-identical, and writes nothing when no LAN can be detected.
 # TLS_SAN_AUTO / BACKEND_FETCH_URL_AUTO decide whether the runtime also re-derives them
 # with no edit at all (both default true).
 if $REFRESH || [ ! -f host_facts.sh ]; then
