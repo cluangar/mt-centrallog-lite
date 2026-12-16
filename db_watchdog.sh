@@ -691,6 +691,12 @@ if [ "$res" = "ok" ] && [ "$app_errs" -eq 0 ] && [ "$LIVEBAD" != 1 ]; then
     fi
     rm -f "$_derr"
     if [ -n "$_snap_from" ]; then
+      # A mask reaches only what THIS process writes. The `via=container` copy arrives through
+      # `docker cp`, which preserves the mode the CONTAINER's process gave the file (its default 022),
+      # so a container-route snapshot landed world-readable on a live box: centrallog.20261215T165003Z.db,
+      # 806,264,832 B at 644 (2026-12-15T16:50:31Z). Name the mode on every accepted dst: a snapshot is
+      # data, and data belongs at 640 whoever wrote it.
+      chmod 640 "$dst" 2>/dev/null || true
       sqlite3 "$dst" "PRAGMA journal_mode=DELETE;" >/dev/null 2>>"$LOG"; rm -f "$dst-wal" "$dst-shm"
       _snap_size=$(stat -c%s "$dst" 2>/dev/null || echo 0)
       _snap_tables=$(sqlite3 "file:$dst?mode=ro" 'SELECT count(*) FROM sqlite_master;' 2>/dev/null || echo 0)
