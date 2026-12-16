@@ -18,12 +18,17 @@
 #      that needs no hand-edited value at all: the nginx entrypoint unions it
 #      into the leaf SAN, and the backend checks its own BACKEND_FETCH_URL
 #      against it instead of trusting the file blindly.
-#   2. .env repair — ONLY with --apply (the Lite scripts). A key is rewritten
-#      only when it disagrees with the measured LAN; a value that already matches
-#      stays byte-identical, and the previous file is copied BESIDE it at mode 600
-#      first (never to /tmp — that copy holds every secret the .env does).
-#      --facts-only (the Full scripts) writes (1) and touches nothing else: the
-#      production box is not portable and its .env is not a script's to edit.
+#   2. .env repair — ONLY with --apply, which BOTH editions now run before they
+#      start their services (`start.sh up|start|restart`, `deploy.sh`). A key is
+#      rewritten only when it disagrees with the measured LAN; a value that already
+#      matches stays byte-identical, and the previous file is copied BESIDE it at
+#      mode 600 first (never to /tmp — that copy holds every secret the .env does).
+#      A static box is therefore inert: measured on Full/KBR 2026-12-15, `--apply
+#      --dry-run` printed "already matches this LAN — nothing changed" and wrote no
+#      backup, because every key there already names ens160 / 192.168.99.0/24 /
+#      gateway 192.168.99.250 / range 192.168.99.192/28. `--facts-only` writes (1)
+#      and touches nothing else; install.sh uses it so a fresh install never
+#      overwrites what it just wrote.
 #
 # MNDP_IP_RANGE is deliberately conservative. install.sh's own suggestion is
 # .192/28, but on 192.168.1.0/24 that block's lowest address is a LIVE host
@@ -32,6 +37,14 @@
 # touched (it is a census pick, not drift); a range on a stale subnet is re-based
 # to the SAME last-octet block when that block is 16-aligned and in range, and
 # only otherwise falls back to .192/28.
+#
+# ONE exception, and it is a box that runs BOTH editions: one run dir per edition,
+# both deriving the SAME block from the SAME LAN, is how `Claw8ai`'s two stacks
+# both ended up on `192.168.1.208/28`. The optional key `MNDP_RANGE_TAKEN` names
+# the /28 blocks the OTHER stack on this box owns; a range may never sit on one of
+# them, not even one that is "already inside the subnet". The guard steps to the
+# next block no other stack claims (skipping this host's own block and its
+# gateway's) and SAYS what it moved to — a CANDIDATE, still needing a census.
 #
 # Usage (from anywhere):
 #   ./host_facts.sh [run-dir] [--apply | --facts-only] [--dry-run]
@@ -50,7 +63,8 @@ while [ $# -gt 0 ]; do
     --apply) MODE="apply" ;;
     --facts-only) MODE="facts"; FACTS_ONLY_GIVEN=1 ;;
     --dry-run) DRY=1 ;;
-    -h|--help) sed -n '1,45p' "$0"; exit 0 ;;
+    -h|--help) sed -n '1,50p' "$0"; exit 0 ;;
+
     --*) echo "host_facts: unknown option $1" >&2; exit 2 ;;
     *)  RUN_DIR="$1" ;;
   esac
@@ -145,7 +159,7 @@ fi
 echo "host_facts: iface=$LAN_IFACE host=$LAN_IP subnet=$LAN_SUBNET gateway=${DEF_GW:-none}"
 echo "host_facts: addresses = $(echo "$ALL_IPS" | tr '\n' ' ')"
 
-# ── 2. .env repair (Lite only) ──────────────────────────────────────────────
+# ── 2. .env repair (--apply; both editions run it before `up`) ──────────────
 if [ "$MODE" != "apply" ]; then
   echo "host_facts: .env not touched (--facts-only mode)."
   exit 0
@@ -237,7 +251,13 @@ fi
 
 # MNDP_IP_RANGE — the conservative one. Inside the measured subnet it is a census
 # pick and is never rewritten; a stale one keeps its own block, not install.sh's
-# .192 suggestion.
+# .192 suggestion. EXCEPT a range that lands on a block MNDP_RANGE_TAKEN declares:
+# two stacks on one box cannot share a pool, and both derive the same block.
+block16() {  # the 16-aligned /28 block base that contains an address ("" if unreadable)
+  local _last="${1%/*}"; _last="${_last##*.}"
+  case "$_last" in ''|*[!0-9]*) echo ""; return 0 ;; esac
+  echo $(( (10#$_last / 16) * 16 ))
+}
 CUR_RANGE=$(env_get MNDP_IP_RANGE)
 if [ -n "$CUR_RANGE" ]; then
   R_BASE="${CUR_RANGE%/*}"; R_LAST="${R_BASE##*.}"; R_NET="${R_BASE%.*}"
@@ -247,8 +267,43 @@ if [ -n "$CUR_RANGE" ]; then
     if [[ "$R_LAST" =~ ^[0-9]+$ ]] && [ $((R_LAST % 16)) -eq 0 ] && [ "$R_LAST" -le 240 ]; then
       NEW_RANGE="${L_NET}.${R_LAST}/28"
     fi
-    [ "$NEW_RANGE" != "$CUR_RANGE" ] && set_env MNDP_IP_RANGE "$NEW_RANGE"
+  else
+    NEW_RANGE="$CUR_RANGE"
   fi
+  # MNDP_RANGE_TAKEN — the blocks the other stack on THIS box owns. Parsed here,
+  # never through a command substitution: a report printed inside `$( )` would be
+  # captured as if it were a taken block.
+  TAKEN=$(env_get MNDP_RANGE_TAKEN)
+  B_TAKEN=""; BAD_TAKEN=""
+  if [ -n "$TAKEN" ]; then
+    for _item in $(printf '%s' "$TAKEN" | tr ',' ' '); do
+      case "$_item" in
+        */*) _b=$(block16 "$_item")
+             if [ -n "$_b" ]; then B_TAKEN="$B_TAKEN$_b"$'\n'; continue; fi ;;
+      esac
+      BAD_TAKEN="$BAD_TAKEN $_item"
+    done
+    [ -n "$BAD_TAKEN" ] && note "MNDP_RANGE_TAKEN has entries that are not CIDRs:$BAD_TAKEN — ignored, they fence nothing"
+  fi
+  B_NOW=$(block16 "$NEW_RANGE")
+  if [ -n "$B_TAKEN" ] && [ -n "$B_NOW" ] && printf '%s' "$B_TAKEN" | grep -qx "$B_NOW"; then
+    B_OWN=$(block16 "$LAN_IP"); B_GW=$(block16 "${DEF_GW:-}"); B_NEXT=""
+    for _s in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+      _c=$(( (B_NOW + 16 * _s) % 256 ))
+      printf '%s' "$B_TAKEN" | grep -qx "$_c" && continue
+      [ "$_c" = "$B_OWN" ] && continue
+      if [ -n "$B_GW" ] && [ "$_c" = "$B_GW" ]; then continue; fi
+      B_NEXT=$_c; break
+    done
+    if [ -n "$B_NEXT" ]; then
+      NEW_RANGE="${L_NET}.${B_NEXT}/28"
+      note "MNDP_IP_RANGE $CUR_RANGE sits on a block MNDP_RANGE_TAKEN declares ($TAKEN) — candidate ${NEW_RANGE}: the next /28 no other stack here claims, skipping this host's own block $B_OWN and the gateway's ${B_GW:-none}. Census it before trusting it."
+    else
+      NEW_RANGE="$CUR_RANGE"
+      note "MNDP_IP_RANGE $CUR_RANGE sits on a block MNDP_RANGE_TAKEN declares AND every other /28 of ${LAN_SUBNET:-the measured subnet} is claimed — writing nothing; free a block or set MNDP_IP_RANGE by hand."
+    fi
+  fi
+  [ "$NEW_RANGE" != "$CUR_RANGE" ] && set_env MNDP_IP_RANGE "$NEW_RANGE"
 fi
 
 if [ "$CHANGED" = 0 ]; then

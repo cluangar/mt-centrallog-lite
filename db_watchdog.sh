@@ -16,6 +16,12 @@
 # alone so its boot-time auto-heal + WAL recovery run writer-free, then start the
 # poller. Flags come from the run-dir .env (see .env.example: DB_WATCHDOG_*).
 set -u
+# Write mask for everything this script creates (its .watchdog/ state files, the snapshot
+# copies it takes): 027 = owner rw, the operator's group r, nothing for other local accounts.
+# Without it a cron run inherits the LOGIN umask (022), so the watchdog re-creates its own
+# files world-readable on a box whose DB files are group-only (BACKLOG #303; the containers
+# set the same mask in app/main.py).
+umask 027
 # PATH is pinned so a cron run behaves exactly like an interactive one. `DB_WATCHDOG_EXTRA_PATH` is a
 # TEST-ONLY hook (the PATH-shim harness in backend/tests/test_watchdog_scripts.py prepends fake
 # sqlite3/docker to it); nothing in production sets it and cron never sees it.
